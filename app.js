@@ -36,12 +36,28 @@
     return el('button', { 'data-go': route, text: label, onclick: function () { go(route); } });
   }
 
+  // --- idiomas (002): una sola tabla; un idioma desconocido se trata como inglés, como antes ---
+  var LANGS = {
+    en: { name: 'Inglés', lower: 'inglés', voice: 'en-GB', minutes: 'minutesEn',
+          me: 'Estudio inglés (nivel B1, con meta en el IELTS General Training). ' },
+    uk: { name: 'Ucraniano', lower: 'ucraniano', voice: 'uk-UA', minutes: 'minutesUk', pending: 'Pendiente de revisión',
+          approved: 'Revisada por hablante nativa ✓', mark: 'Marcar como revisada por hablante nativa',
+          me: 'Estudio ucraniano desde cero (nivel A1; mi lengua es el español). ' },
+    pt: { name: 'Portugués', lower: 'portugués', voiceName: 'portugués de Portugal', voice: 'pt-PT', minutes: 'minutesPt',
+          pending: 'Sin revisar por hablante nativo',
+          approved: 'Revisada por hablante nativo ✓', mark: 'Marcar como revisada por hablante nativo',
+          me: 'Estudio portugués de Portugal desde cero (nivel A1; mi lengua es el español). Usa siempre formas de Portugal, no de Brasil. ' }
+  };
+  function langCode(lang) { var k = String(lang || '').slice(0, 2); return LANGS.hasOwnProperty(k) ? k : 'en'; }
+  function routeLang(lang) { return LANGS.hasOwnProperty(lang) ? lang : 'en'; }   // la ruta trae el código exacto
+  function langInfo(lang) { return LANGS[langCode(lang)]; }
+
   // --- progreso (solo lectura aquí; guardar es T008) -----------------------
   var KEY = 'study-v1';
   function defaultProgress() {
     return {
       version: 1,
-      settings: { minutesEn: 40, minutesUk: 20, voices: {}, audioFiles: true },
+      settings: { minutesEn: 40, minutesUk: 20, minutesPt: 20, voices: {}, audioFiles: true },
       streak: { current: 0, best: 0, lastDay: null },
       lessons: {}, cards: {},
       newToday: { day: null, en: 0, uk: 0 },
@@ -124,9 +140,9 @@
     var s = p.streak;
     return s.lastDay === today() || s.lastDay === yesterday() ? (s.current || 0) : 0;
   }
-  // Tarjetas calificadas hoy en total (nuevas y repasos, los dos idiomas).
+  // Tarjetas calificadas hoy en total (nuevas y repasos, todos los idiomas).
   function ratedToday(p) {
-    return ['en', 'uk'].reduce(function (n, l) { return n + usedToday(p.newToday, l) + usedToday(p.reviewsToday, l); }, 0);
+    return Object.keys(LANGS).reduce(function (n, l) { return n + usedToday(p.newToday, l) + usedToday(p.reviewsToday, l); }, 0);
   }
   // Tarjetas vencidas de un idioma, con sus topes (misma regla que la pantalla de repaso).
   function dueCounts(p, lang) {
@@ -218,8 +234,8 @@
   }
 
   function todayCard(p, lang) {
-    var name = lang === 'en' ? 'Inglés' : 'Ucraniano';
-    var mins = lang === 'en' ? p.settings.minutesEn : p.settings.minutesUk;
+    var name = langInfo(lang).name;
+    var mins = p.settings[langInfo(lang).minutes];
     var due = dueCounts(p, lang);
     var next = nextLesson(p, lang);
     var nextText = next
@@ -257,6 +273,8 @@
     var all = [];
     try { all = speechSynthesis.getVoices() || []; } catch (e) { all = []; }
     var base = lang.slice(0, 2).toLowerCase();
+    // Portugués: solo voces de Portugal (pt-PT); nunca una de Brasil (002, FR-007).
+    if (base === 'pt') return all.filter(function (v) { return String(v.lang).replace('_', '-').toLowerCase() === 'pt-pt'; });
     return all.filter(function (v) { return String(v.lang).replace('_', '-').toLowerCase().slice(0, 2) === base; });
   }
   // Voz para un idioma: la elegida en Ajustes, si no la exacta pedida, si no otra del mismo idioma.
@@ -337,7 +355,8 @@
     } catch (e) { onFail(); }
   }
   function noVoiceText(lang) {
-    return 'Tu teléfono no tiene voz en ' + (lang.slice(0, 2) === 'uk' ? 'ucraniano' : 'inglés');
+    var L = langInfo(lang);
+    return 'Tu teléfono no tiene voz en ' + (L.voiceName || L.lower);
   }
   // En iPhone las voces pueden llegar después de abrir la página; el oyente se quita al salir de la pantalla.
   function watchVoices(fn) {
@@ -467,7 +486,7 @@
   function sayAfter(type, item, act) {
     if (type === 'pairs' || act.listen) return null;
     var a = item.answer, first = Array.isArray(a) ? a[0] : a;
-    if (langOf(act.id) === 'en-GB') {
+    if (langOf(act.id) !== 'uk-UA') {   // inglés y portugués: la frase completa
       if ((type === 'choice' || type === 'gap') && /___/.test(item.prompt || ''))
         return item.prompt.replace('___', first).replace(/\s*\([^)]*\)/g, '');
       if (type === 'order') return a.join(' ');
@@ -577,7 +596,7 @@
     var list = cleanups; cleanups = [];
     list.forEach(function (fn) { try { fn(); } catch (e) { /* nada que hacer */ } });
   }
-  function langOf(id) { return id.slice(0, 2) === 'uk' ? 'uk-UA' : 'en-GB'; }
+  function langOf(id) { return langInfo(id).voice; }
   function nextButton(onDone, label) {
     return el('button', { 'class': 'primary', 'data-next': '1', text: label || 'Siguiente', onclick: onDone });
   }
@@ -675,9 +694,7 @@
     return el('div', null, [btn, note]);
   }
   function askClaude(kind, prompt, text, id) {
-    var who = id && id.slice(0, 2) === 'uk'
-      ? 'Estudio ucraniano desde cero (nivel A1; mi lengua es el español). '
-      : 'Estudio inglés (nivel B1, con meta en el IELTS General Training). ';
+    var who = langInfo(id).me;
     return who +
       'Corrige mi ' + kind + ': señala cada error, explícalo en español y dame una versión mejorada.\n\n' +
       'Consigna:\n' + prompt + '\n\nMi ' + kind + ' (' + wordCount(text) + ' palabras):\n' + text;
@@ -1295,7 +1312,7 @@
   // opts: { title, queue, onRated(), onDone(holder) } — sin opts es el repaso de hoy con topes.
   function reviewScreen(lang, opts) {
     opts = opts || {};
-    var name = lang === 'uk' ? 'ucraniano' : 'inglés';
+    var name = langInfo(lang).lower;
     var s = screen('repaso', opts.title || 'Repaso de ' + name);
     var holder = el('div');
     s.appendChild(holder);
@@ -1348,6 +1365,13 @@
     '- Te respondo como pueda: en ucraniano, con letras latinas o en español. Si respondo en español, dime cómo se dice en ucraniano y pídeme que lo escriba.',
     '- Corrígeme con suavidad, explicando en español, y sigue la conversación.',
     '- Unas 8 preguntas. Al final, mis errores, uno por línea, en este formato: dije → correcto → nota (la nota en español).'];
+  var PT_ME = 'Estudio portugués de Portugal desde cero (nivel A1; mi lengua es el español). ';
+  var PT_RULES = [
+    '- Usa siempre formas de Portugal, no de Brasil (por ejemplo, «estou a fazer», «pequeno-almoço», «frigorífico»).',
+    '- Frases muy cortas y una pregunta a la vez; debajo de cada frase, la traducción al español.',
+    '- Te respondo como pueda: en portugués o en español. Si respondo en español, dime cómo se dice en portugués de Portugal y pídeme que lo escriba.',
+    '- Corrígeme con suavidad, explicando en español, y sigue la conversación.',
+    '- Unas 8 preguntas. Al final, mis errores, uno por línea, en este formato: dije → correcto → nota (la nota en español).'];
   var CLAUDE_PROMPTS = [
     { id: 'speaking-1', lang: 'en', title: 'Speaking Part 1 · La comida',
       about: 'Preguntas cortas sobre ti, como al empezar el examen (4–5 min).',
@@ -1378,6 +1402,14 @@
       about: 'Conversación muy simple: las habitaciones y la cocina de tu casa.',
       text: [UK_ME + 'Conversemos en ucraniano muy simple sobre mi casa: las habitaciones, la cocina y qué hay en ella.']
         .concat(UK_RULES, ['', 'Empieza con un saludo y la primera pregunta.']).join('\n') },
+    { id: 'portugues-vida', lang: 'pt', title: 'Portugués · Vida diaria',
+      about: 'Conversación muy simple: saludar, presentarte y pedir en un café o en una tienda.',
+      text: [PT_ME + 'Conversemos en portugués muy simple sobre la vida diaria: saludar, presentarme y pedir algo en un café o en una tienda.']
+        .concat(PT_RULES, ['', 'Empieza con un saludo y la primera pregunta.']).join('\n') },
+    { id: 'portugues-cocina', lang: 'pt', title: 'Portugués · En la cocina',
+      about: 'Conversación muy simple: tu primer día en la cocina de un restaurante.',
+      text: [PT_ME + 'Hagamos de cuenta que es mi primer día en la cocina de un restaurante en Portugal y tú eres el chef. Conversemos en portugués muy simple: qué hago, qué ingredientes hay y qué necesito.']
+        .concat(PT_RULES, ['', 'Empieza con un saludo y la primera pregunta.']).join('\n') },
     { id: 'writing', lang: 'en', title: 'Corregir un Writing',
       about: 'Para una carta (Task 1) o un ensayo (Task 2) que escribiste: pega la consigna y tu texto donde se indica.',
       text: [IELTS_ME + 'Corrige mi Writing como lo haría un examinador, con los 4 criterios de banda: Task Achievement ' +
@@ -1408,7 +1440,7 @@
     var c = readProgress().nativeCheck[unitId];
     var ok = !!c && c.status === 'approved';
     return el('p', { 'class': ok ? 'ok' : 'muted', 'data-review': ok ? 'approved' : 'pending',
-                     text: ok ? 'Revisada ✓' : 'Pendiente de revisión' });
+                     text: ok ? 'Revisada ✓' : (langInfo(unitId).pending || 'Pendiente de revisión') });
   }
 
   // --- Ajustes (T034): minutos, voces, audios, exportar e importar ---------------
@@ -1431,18 +1463,20 @@
     }
     return el('div', { 'class': 'card', 'data-settings': 'minutes' }, [
       el('h2', { text: 'Minutos por día' }),
-      field('minutesEn', 'Inglés'), field('minutesUk', 'Ucraniano'), msg]);
+      field('minutesEn', 'Inglés'), field('minutesUk', 'Ucraniano'), field('minutesPt', 'Portugués'), msg]);
   }
 
-  var ACCENTS = { 'en-gb': 'Inglés británico', 'en-us': 'Inglés estadounidense', 'en-au': 'Inglés australiano', 'uk-ua': 'Ucraniano' };
-  var VOICE_SAMPLE = { en: 'Good morning, chef. Today we are cooking fresh fish.', uk: 'Приві́т! Як спра́ви?' };
+  var ACCENTS = { 'en-gb': 'Inglés británico', 'en-us': 'Inglés estadounidense', 'en-au': 'Inglés australiano', 'uk-ua': 'Ucraniano',
+                  'pt-pt': 'Portugués de Portugal' };
+  var VOICE_SAMPLE = { en: 'Good morning, chef. Today we are cooking fresh fish.', uk: 'Приві́т! Як спра́ви?',
+                      pt: 'Bom dia, chef! Hoje temos peixe fresco.' };
   function settingsVoices() {
     var box = el('div', { 'class': 'card', 'data-settings': 'voices' });
     function draw() {
       var wanted = readProgress().settings.voices || {};
       var rows = [el('h2', { text: 'Voces' }),
         el('p', { 'class': 'muted', text: 'Son las voces de tu teléfono. «Automática» usa la que pide cada ejercicio.' })];
-      [['en', 'Inglés'], ['uk', 'Ucraniano']].forEach(function (x) {
+      [['en', 'Inglés'], ['uk', 'Ucraniano'], ['pt', 'Portugués']].forEach(function (x) {
         var lang = x[0], seen = {};
         var langs = voicesFor(lang).map(function (v) { return String(v.lang).replace('_', '-'); })
           .filter(function (l) { var k = l.toLowerCase(); if (seen[k]) return false; seen[k] = 1; return true; });
@@ -1461,7 +1495,7 @@
         });
         rows.push(el('label', { 'class': 'match' }, [el('span', { text: x[1] }), sel]));
         rows.push(el('button', { 'data-voice-test': lang, text: '🔊 Probar voz en ' + x[1].toLowerCase(), onclick: function () {
-          speakVoice(VOICE_SAMPLE[lang], sel.value || (lang === 'uk' ? 'uk-UA' : 'en-GB'), !!sel.value);
+          speakVoice(VOICE_SAMPLE[lang], sel.value || langInfo(lang).voice, !!sel.value);
         } }));
       });
       box.replaceChildren.apply(box, rows);
@@ -1572,9 +1606,11 @@
         installNote(),
         todayCard(p, 'en'),
         todayCard(p, 'uk'),
+        todayCard(p, 'pt'),
         el('p', { 'data-field': 'streak', text: '🔥 Racha: ' + days + (days === 1 ? ' día' : ' días') }),
         navButton('Inglés', 'curso/en'),
         navButton('Ucraniano', 'curso/uk'),
+        navButton('Portugués', 'curso/pt'),
         navButton('Práctica IELTS', 'ielts'),
         navButton('Conversar con Claude', 'claude'),
         navButton('Progreso', 'progreso'),
@@ -1582,7 +1618,7 @@
       ]);
     },
     curso: function (lang) {
-      lang = lang === 'uk' ? 'uk' : 'en';
+      lang = routeLang(lang);
       var p = readProgress(), list = courseLessons(lang), units = window.STUDY.units;
       var body = [];
       if (!list.length) body.push(el('p', { 'class': 'muted', text: 'Todavía no hay lecciones en este curso.' }));
@@ -1608,15 +1644,15 @@
         });
         body.push(box);
       });
-      return screen('curso', lang === 'uk' ? 'Ucraniano' : 'Inglés', body);
+      return screen('curso', langInfo(lang).name, body);
     },
     sesion: function (lang) {
       // «Empezar sesión de hoy»: repasos hasta el tope → lección que sigue → resumen.
-      lang = lang === 'uk' ? 'uk' : 'en';
+      lang = routeLang(lang);
       var p = readProgress(), next = nextLesson(p, lang);
       var info = { lang: lang, start: Date.now(), cardsBefore: Object.keys(p.cards).length, reviews: 0 };
       return reviewScreen(lang, {
-        title: 'Sesión de hoy · ' + (lang === 'uk' ? 'Ucraniano' : 'Inglés'),
+        title: 'Sesión de hoy · ' + langInfo(lang).name,
         onRated: function () { info.reviews++; },
         onDone: function (holder) {
           if (next) { session = info; go('leccion/' + next.id); }
@@ -1701,12 +1737,12 @@
       return s;
     },
     adelantar: function (lang) {
-      lang = lang === 'uk' ? 'uk' : 'en';
-      return reviewScreen(lang, { title: 'Repasos adelantados · ' + (lang === 'uk' ? 'Ucraniano' : 'Inglés'),
+      lang = routeLang(lang);
+      return reviewScreen(lang, { title: 'Repasos adelantados · ' + langInfo(lang).name,
                                   queue: extraQueue(readProgress(), lang) });
     },
     repaso: function (lang) {
-      return reviewScreen(lang === 'uk' ? 'uk' : 'en');
+      return reviewScreen(routeLang(lang));
     },
     ielts: function () {
       // En la muestra solo funcionan el Reading corto y el Writing Task 1; lo demás, «Próximamente».
@@ -1742,7 +1778,7 @@
       return readingPractice(pr);
     },
     claude: function () {
-      // FR-019: 6 consignas listas para copiar y pegar en un chat nuevo de claude.ai (sin nombres).
+      // FR-019 (+002): 8 consignas listas para copiar y pegar en un chat nuevo de claude.ai (sin nombres).
       var body = [el('p', { 'class': 'muted', text: 'Copia una consigna, abre claude.ai y pégala en un chat nuevo. ' +
         'Al final, Claude te da tus errores en el formato «dije → correcto → nota», para tu registro de errores.' })];
       CLAUDE_PROMPTS.forEach(function (c) {
@@ -1755,6 +1791,7 @@
           el('h2', { text: c.title }),
           el('p', { 'class': 'muted', text: c.about }),
           c.lang === 'uk' ? el('p', { 'class': 'muted', text: 'Lo que Claude escriba en ucraniano no lo revisa una hablante nativa.' }) : null,
+          c.lang === 'pt' ? el('p', { 'class': 'muted', 'data-pt-note': c.id, text: 'Lo que Claude escriba en portugués no lo revisa un hablante nativo.' }) : null,
           toggle, full,
           copyButton(function () { return c.text; }, '📋 Copiar consigna')]));
       });
@@ -1765,7 +1802,7 @@
       // T024 (FR-018): idioma → parte → dije → correcto → nota; guarda en errors y crea err-<n> (vence mañana).
       function field(label, control) { return el('label', { 'class': 'match' }, [el('span', { text: label }), control]); }
       function options(list) { return list.map(function (o) { return el('option', { value: o[0], text: o[1] }); }); }
-      var lang = el('select', { 'data-err': 'lang' }, options([['en', 'Inglés'], ['uk', 'Ucraniano']]));
+      var lang = el('select', { 'data-err': 'lang' }, options([['en', 'Inglés'], ['uk', 'Ucraniano'], ['pt', 'Portugués']]));
       var part = el('select', { 'data-err': 'part' }, options([['writing', 'Writing'], ['speaking', 'Speaking'], ['otro', 'Otro']]));
       var wrong = el('textarea', { 'data-err': 'wrong', rows: '2' });
       var right = el('textarea', { 'data-err': 'right', rows: '2' });
@@ -1799,7 +1836,7 @@
             el('button', { 'data-err-del-no': e.id, text: 'No', onclick: function () { ask.replaceChildren(); del.style.display = ''; } }));
         } });
         return el('div', { 'class': 'card', 'data-err-item': e.id }, [
-          el('p', { 'class': 'muted', text: (e.lang === 'uk' ? 'Ucraniano' : 'Inglés') + ' · ' +
+          el('p', { 'class': 'muted', text: langInfo(e.lang).name + ' · ' +
                     ({ writing: 'Writing', speaking: 'Speaking', otro: 'Otro' }[e.part] || 'Otro') }),
           el('p', { text: 'Dije: ' + (e.wrong || '') }),
           el('p', { text: 'Correcto: ' + (e.right || '') }),
@@ -1846,7 +1883,7 @@
         el('p', { 'class': 'muted', text: 'Sube con 1 lección o 20 repasos en el día.' })];
 
       // Por idioma: lecciones hechas y tarjetas dominadas.
-      [['en', 'Inglés'], ['uk', 'Ucraniano']].forEach(function (x) {
+      [['en', 'Inglés'], ['uk', 'Ucraniano'], ['pt', 'Portugués']].forEach(function (x) {
         var lang = x[0];
         var lessons = Object.keys(p.lessons).filter(function (id) {
           return id.indexOf(lang + '-') === 0 && p.lessons[id] && p.lessons[id].doneAt; }).length;
@@ -1933,16 +1970,19 @@
     ajustes: function () {
       // T031: marcar o desmarcar cada unidad de ucraniano como revisada (nativeCheck; sin nombres).
       var units = window.STUDY.units, nc = readProgress().nativeCheck;
-      var body = [settingsMinutes(), settingsVoices(), settingsAudio(), el('h2', { text: 'Revisión del ucraniano' }),
-        el('p', { 'class': 'muted', text: 'Marca una unidad cuando una hablante nativa la haya revisado.' })];
-      Object.keys(units).filter(function (k) { return units[k].needsNativeCheck; }).sort().forEach(function (k) {
-        var c = nc[k], ok = !!c && c.status === 'approved';
+      var body = [settingsMinutes(), settingsVoices(), settingsAudio(), el('h2', { text: 'Revisión por hablante nativo' }),
+        el('p', { 'class': 'muted', text: 'Marca una unidad cuando un hablante nativo la haya revisado.' })];
+      var order = { uk: 0, pt: 1 };   // 002: primero el ucraniano (como antes), después el portugués
+      Object.keys(units).filter(function (k) { return units[k].needsNativeCheck; }).sort(function (a, b) {
+        return (order[a.slice(0, 2)] - order[b.slice(0, 2)]) || (a < b ? -1 : a > b ? 1 : 0);
+      }).forEach(function (k) {
+        var c = nc[k], ok = !!c && c.status === 'approved', L = langInfo(k);
         body.push(el('div', { 'class': 'card', 'data-review-unit': k }, [
           el('h2', { text: units[k].title }), el('p', { 'class': 'muted', text: units[k].titleEs }),
           el('p', { 'class': ok ? 'ok' : 'muted', 'data-review': ok ? 'approved' : 'pending',
-                    text: ok ? 'Revisada por hablante nativa ✓' : 'Pendiente de revisión' }),
+                    text: ok ? (L.approved || 'Revisada por hablante nativa ✓') : (L.pending || 'Pendiente de revisión') }),
           c && c.date ? el('p', { 'class': 'muted', 'data-review-date': k, text: 'Fecha del cambio: ' + localDay(c.date) }) : null,
-          el('button', { 'data-review-toggle': k, text: ok ? 'Desmarcar' : 'Marcar como revisada por hablante nativa',
+          el('button', { 'data-review-toggle': k, text: ok ? 'Desmarcar' : (L.mark || 'Marcar como revisada por hablante nativa'),
             onclick: function () {
               var p = readProgress();
               p.nativeCheck[k] = { status: ok ? 'pending' : 'approved', date: new Date().toISOString() };
@@ -2065,9 +2105,9 @@
     Object.keys(study.units || {}).forEach(function (key) {
       var u = study.units[key];
       if (!u || u.id !== key) { bad(key, 'el id de la unidad no coincide'); if (!u) return; }
-      if (!/^(en|uk)-[a-c][12]-\d{2}$/.test(key)) bad(key, 'id de unidad no válido');
+      if (!/^(en|uk|pt)-[a-c][12]-\d{2}$/.test(key)) bad(key, 'id de unidad no válido');
       if (!isStr(u.title) || !isStr(u.titleEs)) bad(key, 'falta title o titleEs');
-      if (key.indexOf('uk-') === 0 && u.needsNativeCheck !== true) bad(key, 'falta needsNativeCheck: true');
+      if ((key.indexOf('uk-') === 0 || key.indexOf('pt-') === 0) && u.needsNativeCheck !== true) bad(key, 'falta needsNativeCheck: true');
       (u.cards || []).forEach(function (c, i) {
         if (!c || !/^.+-c\d{2}$/.test(c.id) || c.id.indexOf(key + '-c') !== 0) bad(key, 'id de tarjeta ' + (i + 1) + ' no válido');
         else if (!isStr(c.front) || !isStr(c.back) || !isStr(c.lang)) bad(c.id, 'falta front, back o lang');
