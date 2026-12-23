@@ -1,6 +1,6 @@
 /* Audios de la lección 1 de portugués: texto exacto que pide la app → archivo.
-   Voz B: Sopro v2 turbo (Apache-2.0, portugués europeo), elegida por el dueño el 22 dic; el timbre sale de
-   11 s de la voz Piper «tugão» (CC0), sin copiar a ninguna persona real. Generados con tools/make_audio_pt_lesson.py
+   Voz D: «Dii» (mujer, portugués de Portugal) de OpenVoiceOS / TigreGotico Lda, licencia CC BY-NC-ND 4.0
+   (uso no comercial, con atribución), elegida por el dueño el 23 dic. Generados con tools/make_audio_pt_lesson_dii.py
    (lista en tools/pt_a1_01_items.json). Sin revisar por hablante nativo. Si un texto no está aquí, suena la voz del teléfono. */
 window.STUDY.audio = window.STUDY.audio || {};
 window.STUDY.audio['pt-PT'] = {
